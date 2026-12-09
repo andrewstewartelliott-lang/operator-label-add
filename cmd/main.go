@@ -225,12 +225,20 @@ func main() {
 		}
 	}
 
+	// Liveness (/healthz): only checks that the process is serving HTTP. It deliberately
+	// does not depend on the API server, so an API outage doesn't cause restart loops.
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up health check")
 		os.Exit(1)
 	}
+	// Readiness (/readyz): ready only once the informer cache has synced and the
+	// controller can actually see Pods.
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
+		os.Exit(1)
+	}
+	if err := mgr.AddReadyzCheck("informer-cache-synced", controller.CacheSyncedCheck(mgr.GetCache())); err != nil {
+		setupLog.Error(err, "unable to set up cache sync ready check")
 		os.Exit(1)
 	}
 

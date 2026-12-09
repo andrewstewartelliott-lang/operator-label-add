@@ -20,11 +20,17 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
+
+// outcomeCount returns the current value of the reconcile counter for an outcome.
+func outcomeCount(outcome string) float64 {
+	return testutil.ToFloat64(podsReconciledTotal.WithLabelValues(outcome))
+}
 
 func newPod(name string, labels map[string]string) *corev1.Pod {
 	return &corev1.Pod{
@@ -55,9 +61,11 @@ var _ = Describe("Pod Controller", func() {
 		pod := newPod("no-labels", nil)
 		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ctx, pod)
+		before := outcomeCount(OutcomeLabeled)
 
 		got := reconcilePod(pod.Name)
 		Expect(got.Labels).To(HaveKeyWithValue(LabelKey, LabelValue))
+		Expect(outcomeCount(OutcomeLabeled)).To(Equal(before + 1))
 	})
 
 	It("adds the label and keeps existing labels", func() {
@@ -74,16 +82,20 @@ var _ = Describe("Pod Controller", func() {
 		pod := newPod("already-labelled", map[string]string{LabelKey: "false"})
 		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
 		DeferCleanup(k8sClient.Delete, ctx, pod)
+		before := outcomeCount(OutcomeAlreadyLabeled)
 
 		got := reconcilePod(pod.Name)
 		Expect(got.Labels).To(HaveKeyWithValue(LabelKey, "false"))
+		Expect(outcomeCount(OutcomeAlreadyLabeled)).To(Equal(before + 1))
 		Expect(got.ResourceVersion).To(Equal(pod.ResourceVersion))
 	})
 
 	It("ignores pods that no longer exist", func() {
+		before := outcomeCount(OutcomeNotFound)
 		_, err := reconciler.Reconcile(ctx, reconcile.Request{
 			NamespacedName: types.NamespacedName{Name: "missing", Namespace: "default"},
 		})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(outcomeCount(OutcomeNotFound)).To(Equal(before + 1))
 	})
 })
